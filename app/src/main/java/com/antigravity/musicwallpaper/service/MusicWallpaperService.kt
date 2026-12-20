@@ -17,8 +17,6 @@ import android.view.SurfaceHolder
 import com.antigravity.musicwallpaper.MusicArt
 import com.antigravity.musicwallpaper.WallpaperState
 import com.antigravity.musicwallpaper.util.IdleBackground
-import com.antigravity.musicwallpaper.util.ImageProcessor
-import com.antigravity.musicwallpaper.util.screenSize
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 
@@ -50,11 +48,7 @@ class MusicWallpaperService : WallpaperService() {
             })
             scope.launch {
                 WallpaperState.idleVersion.collectLatest {
-                    idle = withContext(Dispatchers.Default) {
-                        val (width, height) = screenSize(this@MusicWallpaperService)
-                        val lock = IdleBackground.load(this@MusicWallpaperService, width, height)
-                        MusicArt(home = ImageProcessor.homeScreen(lock), lock = lock)
-                    }
+                    idle = withContext(Dispatchers.Default) { IdleBackground.render(this@MusicWallpaperService) }
                     refresh()
                 }
             }
@@ -139,6 +133,10 @@ class MusicWallpaperService : WallpaperService() {
             unregisterReceiver(screenReceiver)
             animator?.cancel()
             scope.cancel()
+            // The system can hold on to a closed engine for a while; don't let it keep the pictures
+            idle = null
+            currentBitmap = null
+            nextBitmap = null
         }
     }
 }

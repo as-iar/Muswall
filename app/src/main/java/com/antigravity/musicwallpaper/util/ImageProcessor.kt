@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import kotlin.math.max
@@ -22,17 +23,20 @@ object ImageProcessor {
 
     /** Sharp artwork over a blurred, screen-filling copy of itself. */
     fun lockScreen(art: Bitmap, width: Int, height: Int, blurRadius: Float): Bitmap {
-        val result = blur(cropAndScale(art, width, height), max(1, blurRadius.roundToInt()))
+        val filled = cropAndScale(art, width, height)
+        val result = blur(filled, max(1, blurRadius.roundToInt()))
+        if (filled !== art) filled.recycle()
 
         val artWidth = (width * 0.8f).toInt()
         val artHeight = (artWidth * art.height / art.width.toFloat()).toInt().coerceAtLeast(1)
         val left = (width - artWidth) / 2f
-        // Shifted down by 15% of the screen height to clear the clock
-        val top = (height - artHeight) / 2f + height * 0.15f
+        val top = (height - artHeight) / 2f
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         paint.setShadowLayer(30f, 0f, 15f, 0x80000000.toInt())
-        Canvas(result).drawBitmap(Bitmap.createScaledBitmap(art, artWidth, artHeight, true), left, top, paint)
+        val cover = Bitmap.createScaledBitmap(art, artWidth, artHeight, true)
+        Canvas(result).drawBitmap(cover, left, top, paint)
+        if (cover !== art) cover.recycle()
         return result
     }
 
@@ -42,16 +46,19 @@ object ImageProcessor {
     /**
      * Blurs a shrunken copy and scales it back up: looks the same, but a full-size stack blur
      * needs ~40 MB of int arrays, which is what used to crash the app with OutOfMemoryError.
-     * Always returns a new, mutable bitmap.
+     * Always returns a new, mutable bitmap. Scratch bitmaps are recycled straight away rather than
+     * left for the garbage collector, which lets hundreds of MB pile up when skipping tracks.
      */
     private fun blur(source: Bitmap, radius: Int): Bitmap {
         val factor = (radius / 4).coerceIn(1, 4)
         if (factor == 1) return fastBlur(source, radius)
         val small = Bitmap.createScaledBitmap(source, source.width / factor, source.height / factor, true)
-        val blurred = Bitmap.createScaledBitmap(
-            fastBlur(small, (radius / factor.toFloat()).roundToInt()), source.width, source.height, true
-        )
-        return if (blurred.isMutable) blurred else blurred.copy(Bitmap.Config.ARGB_8888, true)
+        val blurred = fastBlur(small, (radius / factor.toFloat()).roundToInt())
+        val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        Canvas(result).drawBitmap(blurred, null, Rect(0, 0, result.width, result.height), Paint(Paint.FILTER_BITMAP_FLAG))
+        small.recycle()
+        blurred.recycle()
+        return result
     }
 
     fun cropAndScale(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
@@ -66,7 +73,9 @@ object ImageProcessor {
         val cropped = Bitmap.createBitmap(
             source, (source.width - cropWidth) / 2, (source.height - cropHeight) / 2, cropWidth, cropHeight
         )
-        return Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true)
+        val scaled = Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true)
+        if (cropped !== source && cropped !== scaled) cropped.recycle()
+        return scaled
     }
 
     /**

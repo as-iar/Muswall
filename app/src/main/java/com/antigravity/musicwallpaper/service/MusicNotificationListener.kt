@@ -24,7 +24,7 @@ private const val RESTORE_DELAY_MS = 10_000L
 
 class MusicNotificationListener : NotificationListenerService() {
 
-    private class Request(val art: Bitmap, val settings: AppSettings)
+    private class Request(val art: Bitmap, val title: String?, val artist: String?, val settings: AppSettings)
 
     private val scope = MainScope()
     private val sessionManager by lazy { getSystemService(MediaSessionManager::class.java) }
@@ -57,7 +57,17 @@ class MusicNotificationListener : NotificationListenerService() {
         // collect on a StateFlow renders one image at a time and skips stale requests, so quick
         // track changes can't pile up renders and run out of memory.
         scope.launch {
-            request.collect { WallpaperState.music.value = it?.let { r -> render(r) } }
+            request.collect {
+                try {
+                    WallpaperState.music.value = it?.let { r -> render(r) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Skipped unusable album art", e)
+                } catch (e: OutOfMemoryError) { // one missed picture beats killing the wallpaper
+                    Log.e(TAG, "Not enough memory for album art", e)
+                }
+            }
         }
     }
 
@@ -92,9 +102,14 @@ class MusicNotificationListener : NotificationListenerService() {
         val playing = activeController.isPlaying()
         val showing = request.value
         if (playing || showing != null) {
-            val art = activeController?.metadata?.art() ?: showing?.art
-            if (art != null && (showing == null || showing.settings != settings || !showing.art.sameAs(art))) {
-                request.value = Request(art, settings)
+            val metadata = activeController?.metadata
+            val art = metadata?.art() ?: showing?.art
+            val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: showing?.title
+            val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: showing?.artist
+            if (art != null && (showing == null || showing.settings != settings || showing.title != title ||
+                    showing.artist != artist || !showing.art.sameAs(art))
+            ) {
+                request.value = Request(art, title, artist, settings)
             }
         }
 
@@ -149,6 +164,8 @@ class MusicNotificationListener : NotificationListenerService() {
         MusicArt(
             home = if (s.home) lock?.let(ImageProcessor::homeScreen) else null,
             lock = lock.takeIf { s.lock },
+            title = request.title,
+            artist = request.artist,
         ).also { Log.i(TAG, "Rendered album art in ${(System.nanoTime() - start) / 1_000_000} ms") }
     }
 

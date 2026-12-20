@@ -9,6 +9,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
+import com.antigravity.musicwallpaper.MusicArt
 import com.antigravity.musicwallpaper.WallpaperState
 import kotlinx.coroutines.flow.update
 import java.io.File
@@ -18,11 +19,14 @@ import java.io.IOException
 object IdleBackground {
     private fun file(context: Context) = File(context.filesDir, "cached_wallpaper.png")
 
-    fun thumbnail(context: Context): Bitmap? =
-        BitmapFactory.decodeFile(file(context).path, BitmapFactory.Options().apply { inSampleSize = 4 })
+    fun render(context: Context): MusicArt {
+        val (width, height) = screenSize(context)
+        val lock = load(context, width, height)
+        return MusicArt(home = ImageProcessor.homeScreen(lock), lock = lock)
+    }
 
     /** The chosen picture cropped to the screen, or a plain gradient if none was chosen. */
-    fun load(context: Context, width: Int, height: Int): Bitmap =
+    private fun load(context: Context, width: Int, height: Int): Bitmap =
         BitmapFactory.decodeFile(file(context).path)
             ?.let { ImageProcessor.cropAndScale(it, width, height) }
             ?: gradient(width, height)
