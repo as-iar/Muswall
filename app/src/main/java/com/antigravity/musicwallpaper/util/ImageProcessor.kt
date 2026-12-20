@@ -3,6 +3,8 @@ package com.antigravity.musicwallpaper.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.util.DisplayMetrics
@@ -19,11 +21,9 @@ fun screenSize(context: Context): Pair<Int, Int> {
 
 object ImageProcessor {
 
-    /** Sharp artwork over a blurred, screen-filling copy of itself. */
+    /** Sharp artwork over a glow of its own colours. */
     fun albumArt(art: Bitmap, width: Int, height: Int, blurRadius: Float): Bitmap {
-        val filled = cropAndScale(art, width, height)
-        val result = blur(filled, max(1, blurRadius.roundToInt()))
-        if (filled !== art) filled.recycle()
+        val result = glow(art, width, height, blurRadius)
 
         val artWidth = (width * 0.8f).toInt()
         val artHeight = (artWidth * art.height / art.width.toFloat()).toInt().coerceAtLeast(1)
@@ -39,19 +39,24 @@ object ImageProcessor {
     }
 
     /**
-     * Blurs a shrunken copy and scales it back up: looks the same, but a full-size stack blur
-     * needs ~40 MB of int arrays, which is what used to crash the app with OutOfMemoryError.
-     * Always returns a new, mutable bitmap. Scratch bitmaps are recycled straight away rather than
-     * left for the garbage collector, which lets hundreds of MB pile up when skipping tracks.
+     * The artwork stretched over the screen and blurred until only its colours are left, then
+     * slightly darkened so icons and the clock stand out. Works on a tiny copy, as a full-size
+     * blur needs tens of MB. [strength] is the 1..25 setting; lower keeps more detail.
      */
-    private fun blur(source: Bitmap, radius: Int): Bitmap {
-        val factor = (radius / 4).coerceIn(1, 4)
-        if (factor == 1) return fastBlur(source, radius)
-        val small = Bitmap.createScaledBitmap(source, source.width / factor, source.height / factor, true)
-        val blurred = fastBlur(small, (radius / factor.toFloat()).roundToInt())
-        val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-        Canvas(result).drawBitmap(blurred, null, Rect(0, 0, result.width, result.height), Paint(Paint.FILTER_BITMAP_FLAG))
-        small.recycle()
+    private fun glow(art: Bitmap, width: Int, height: Int, strength: Float): Bitmap {
+        val radius = strength * 12
+        val factor = (radius / 16).roundToInt().coerceIn(4, 16)
+        val small = cropAndScale(art, width / factor, height / factor)
+        val blurred = fastBlur(small, (radius / factor).roundToInt().coerceAtLeast(1))
+        if (small !== art) small.recycle()
+
+        val colors = ColorMatrix().apply {
+            setSaturation(1.35f)
+            postConcat(ColorMatrix().apply { setScale(0.75f, 0.75f, 0.75f, 1f) })
+        }
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colors) }
+        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Canvas(result).drawBitmap(blurred, null, Rect(0, 0, width, height), paint)
         blurred.recycle()
         return result
     }

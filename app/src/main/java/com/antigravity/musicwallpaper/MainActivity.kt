@@ -265,7 +265,7 @@ private fun BlurSlider(saved: Float, onSave: (Float) -> Unit) {
     var value by remember(saved) { mutableFloatStateOf(saved) }
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Background blur", Modifier.weight(1f), color = P.text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("Glow softness", Modifier.weight(1f), color = P.text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Text("${value.toInt()}", color = P.accent, fontFamily = Display, fontSize = 20.sp)
         }
         Slider(
