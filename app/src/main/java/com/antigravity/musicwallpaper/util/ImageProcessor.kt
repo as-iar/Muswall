@@ -2,15 +2,26 @@ package com.antigravity.musicwallpaper.util
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** As fractions of the screen width: how far the cover's edge fades inwards, and its colours spill outwards. */
+private const val FEATHER = 0.11f
+private const val HALO = 0.3f
 
 @Suppress("DEPRECATION") // the replacement needs a visual context, which services do not have
 fun screenSize(context: Context): Pair<Int, Int> {
@@ -21,44 +32,83 @@ fun screenSize(context: Context): Pair<Int, Int> {
 
 object ImageProcessor {
 
-    /** Sharp artwork over a glow of its own colours. */
-    fun albumArt(art: Bitmap, width: Int, height: Int, blurRadius: Float): Bitmap {
-        val result = glow(art, width, height, blurRadius)
+    /**
+     * Artwork that melts into a glow of its own colours. Three layers: the far glow, a halo that
+     * carries the cover's edge colours outwards, and the sharp cover with its edges faded out.
+     */
+    fun albumArt(art: Bitmap, width: Int, height: Int, strength: Float): Bitmap {
+        val coverWidth = width * 0.8f
+        val coverHeight = coverWidth * art.height / art.width
+        val cover = RectF(0f, 0f, coverWidth, coverHeight).apply {
+            offset((width - coverWidth) / 2, (height - coverHeight) / 2)
+        }
 
-        val artWidth = (width * 0.8f).toInt()
-        val artHeight = (artWidth * art.height / art.width.toFloat()).toInt().coerceAtLeast(1)
-        val left = (width - artWidth) / 2f
-        val top = (height - artHeight) / 2f
+        // The soft layers are made tiny and scaled up: a full-size blur needs tens of MB.
+        val glowRadius = strength * 12 // strength is the 1..25 setting; lower keeps more detail
+        val factor = (glowRadius / 16).roundToInt().coerceIn(4, 16)
+        val backdrop = glow(art, width / factor, height / factor, (glowRadius / factor).roundToInt())
+        val halo = halo(art, backdrop.width, backdrop.height, cover, 1f / factor, width * HALO)
+        Canvas(backdrop).drawBitmap(halo, 0f, 0f, null)
+        halo.recycle()
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        paint.setShadowLayer(30f, 0f, 15f, 0x80000000.toInt())
-        val cover = Bitmap.createScaledBitmap(art, artWidth, artHeight, true)
-        Canvas(result).drawBitmap(cover, left, top, paint)
-        if (cover !== art) cover.recycle()
+        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(result)
+        canvas.drawBitmap(backdrop, null, Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG))
+        backdrop.recycle()
+
+        canvas.saveLayer(cover, null)
+        canvas.drawBitmap(art, null, cover, Paint(Paint.FILTER_BITMAP_FLAG))
+        canvas.fadeEdges(cover, width * FEATHER)
+        canvas.restore()
         return result
     }
 
-    /**
-     * The artwork stretched over the screen and blurred until only its colours are left, then
-     * slightly darkened so icons and the clock stand out. Works on a tiny copy, as a full-size
-     * blur needs tens of MB. [strength] is the 1..25 setting; lower keeps more detail.
-     */
-    private fun glow(art: Bitmap, width: Int, height: Int, strength: Float): Bitmap {
-        val radius = strength * 12
-        val factor = (radius / 16).roundToInt().coerceIn(4, 16)
-        val small = cropAndScale(art, width / factor, height / factor)
-        val blurred = fastBlur(small, (radius / factor).roundToInt().coerceAtLeast(1))
-        if (small !== art) small.recycle()
-
+    /** The artwork stretched over the screen, blurred to plain colour and slightly darkened for legibility. */
+    private fun glow(art: Bitmap, width: Int, height: Int, radius: Int): Bitmap {
+        val filled = cropAndScale(art, width, height)
+        val blurred = fastBlur(filled, radius.coerceAtLeast(1))
+        if (filled !== art) filled.recycle()
         val colors = ColorMatrix().apply {
             setSaturation(1.35f)
             postConcat(ColorMatrix().apply { setScale(0.75f, 0.75f, 0.75f, 1f) })
         }
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colors) }
         val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        Canvas(result).drawBitmap(blurred, null, Rect(0, 0, width, height), paint)
+        Canvas(result).drawBitmap(blurred, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(colors) })
         blurred.recycle()
         return result
+    }
+
+    /** The cover's outermost colours continued outwards, fading away [reach] pixels from its edge. */
+    private fun halo(art: Bitmap, width: Int, height: Int, cover: RectF, scale: Float, reach: Float): Bitmap {
+        val extended = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        shader.setLocalMatrix(Matrix().apply {
+            setRectToRect(RectF(0f, 0f, art.width.toFloat(), art.height.toFloat()), cover, Matrix.ScaleToFit.FILL)
+            postScale(scale, scale)
+        })
+        Canvas(extended).drawPaint(Paint(Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader })
+        val blurred = fastBlur(extended, (reach * 0.4f * scale).roundToInt().coerceAtLeast(1))
+        extended.recycle()
+        val area = RectF(cover).apply { inset(-reach, -reach) }
+        area.set(area.left * scale, area.top * scale, area.right * scale, area.bottom * scale)
+        Canvas(blurred).fadeEdges(area, reach * scale)
+        return blurred
+    }
+
+    /** Fades what is already drawn to transparent over the outer [feather] pixels of [area]. */
+    private fun Canvas.fadeEdges(area: RectF, feather: Float) {
+        val steps = 8
+        val ramp = FloatArray(steps + 1) { it / steps.toFloat() }
+        val alphas = ramp.map { t -> (255 * t * t * (3 - 2 * t)).roundToInt() shl 24 } // smoothstep
+        val colors = (alphas + alphas.reversed()).toIntArray()
+        fun stops(length: Float) = (feather / length).coerceAtMost(0.5f).let { f ->
+            (ramp.map { it * f } + ramp.reversed().map { 1 - it * f }).toFloatArray()
+        }
+        val paint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+        paint.shader = LinearGradient(area.left, 0f, area.right, 0f, colors, stops(area.width()), Shader.TileMode.CLAMP)
+        drawPaint(paint)
+        paint.shader = LinearGradient(0f, area.top, 0f, area.bottom, colors, stops(area.height()), Shader.TileMode.CLAMP)
+        drawPaint(paint)
     }
 
     fun cropAndScale(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
