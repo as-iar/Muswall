@@ -2,22 +2,15 @@ package com.antigravity.musicwallpaper
 
 import android.graphics.Bitmap
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 
-sealed class WallpaperEvent {
-    object RestoreDefault : WallpaperEvent()
-    data class UpdateMusicWallpaper(val homeBitmap: Bitmap?, val lockBitmap: Bitmap?) : WallpaperEvent()
-}
+/** Rendered album art. A null bitmap means that screen is switched off in settings. */
+class MusicArt(val home: Bitmap?, val lock: Bitmap?)
 
+/** Shared between the notification listener, the wallpaper engines and the UI (all one process). */
 object WallpaperState {
-    private val _currentEvent = MutableStateFlow<WallpaperEvent>(WallpaperEvent.RestoreDefault)
-    val currentEvent: StateFlow<WallpaperEvent> = _currentEvent
+    /** Null when the idle background should be showing. */
+    val music = MutableStateFlow<MusicArt?>(null)
 
-    fun broadcastUpdate(homeBitmap: Bitmap?, lockBitmap: Bitmap?) {
-        _currentEvent.value = WallpaperEvent.UpdateMusicWallpaper(homeBitmap, lockBitmap)
-    }
-
-    fun broadcastRestore() {
-        _currentEvent.value = WallpaperEvent.RestoreDefault
-    }
+    /** Bumped whenever the idle background file is replaced. */
+    val idleVersion = MutableStateFlow(0)
 }

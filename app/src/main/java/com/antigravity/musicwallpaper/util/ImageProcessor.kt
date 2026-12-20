@@ -1,132 +1,79 @@
 package com.antigravity.musicwallpaper.util
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+private const val HOME_BLUR = 8
+
+@Suppress("DEPRECATION") // the replacement needs a visual context, which services do not have
+fun screenSize(context: Context): Pair<Int, Int> {
+    val metrics = DisplayMetrics()
+    (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
+    return metrics.widthPixels to metrics.heightPixels
+}
+
 object ImageProcessor {
 
-    fun prepareLockScreenWallpaper(
-        source: Bitmap,
-        screenWidth: Int,
-        screenHeight: Int,
-        blurRadius: Float
-    ): Bitmap {
-        // 1. Create heavily blurred background that fully covers the screen
-        val background = createBlurredBackground(source, screenWidth, screenHeight, blurRadius)
-        
-        // 2. Draw the sharp album art on top
-        return overlayArtwork(background, source)
-    }
+    /** Sharp artwork over a blurred, screen-filling copy of itself. */
+    fun lockScreen(art: Bitmap, width: Int, height: Int, blurRadius: Float): Bitmap {
+        val result = blur(cropAndScale(art, width, height), max(1, blurRadius.roundToInt()))
 
-    fun prepareHomeScreenWallpaper(
-        source: Bitmap,
-        screenWidth: Int,
-        screenHeight: Int,
-        blurRadius: Float
-    ): Bitmap {
-        // 1. Get the unified image (blurred background + sharp artwork)
-        val unified = prepareLockScreenWallpaper(source, screenWidth, screenHeight, blurRadius)
-        
-        // 2. Apply a slight overall blur to the whole thing for the homescreen
-        // A radius of 8 is a good "slight" blur to keep icons readable but keep the art recognizable
-        return fastBlur(unified, 8)
-    }
+        val artWidth = (width * 0.8f).toInt()
+        val artHeight = (artWidth * art.height / art.width.toFloat()).toInt().coerceAtLeast(1)
+        val left = (width - artWidth) / 2f
+        // Shifted down by 15% of the screen height to clear the clock
+        val top = (height - artHeight) / 2f + height * 0.15f
 
-    fun prepareIdleBackground(source: Bitmap, screenWidth: Int, screenHeight: Int): Bitmap {
-        // 1. Create a massive, extremely blurred backdrop to fill any gap precisely.
-        val blurredBg = createBlurredBackground(source, screenWidth, screenHeight, 25f)
-
-        val result = Bitmap.createBitmap(screenWidth, screenHeight, blurredBg.config)
-        val canvas = Canvas(result)
-        canvas.drawBitmap(blurredBg, 0f, 0f, null)
-
-        // 2. Scale the original wallpaper strictly via Aspect-Fit exactly so no important parts are cropped.
-        val sourceRatio = source.width.toFloat() / source.height.toFloat()
-        val screenRatio = screenWidth.toFloat() / screenHeight.toFloat()
-
-        var fitWidth = screenWidth
-        var fitHeight = screenHeight
-
-        if (sourceRatio > screenRatio) {
-            fitHeight = (screenWidth / sourceRatio).toInt()
-        } else {
-            fitWidth = (screenHeight * sourceRatio).toInt()
-        }
-
-        val fitOverlay = Bitmap.createScaledBitmap(source, fitWidth, fitHeight, true)
-        val left = (screenWidth - fitWidth) / 2f
-        val top = (screenHeight - fitHeight) / 2f
-
-        canvas.drawBitmap(fitOverlay, left, top, null)
-        return result
-    }
-
-    private fun createBlurredBackground(source: Bitmap, screenWidth: Int, screenHeight: Int, blurRadius: Float): Bitmap {
-        // Crop the source to match the screen's aspect ratio
-        var bg = cropToMatchAspectRatio(source, screenWidth, screenHeight)
-        bg = Bitmap.createScaledBitmap(bg, screenWidth, screenHeight, true)
-        
-        // Apply heavy blur
-        val radius = max(1, blurRadius.roundToInt())
-        bg = fastBlur(bg, radius)
-        return bg
-    }
-
-    private fun overlayArtwork(background: Bitmap, overlay: Bitmap): Bitmap {
-        val result = Bitmap.createBitmap(background.width, background.height, background.config)
-        val canvas = Canvas(result)
-        canvas.drawBitmap(background, 0f, 0f, null)
-
-        // Artwork width to be 80% of screen width
-        val targetOverlayWidth = (background.width * 0.8f).toInt()
-        val scale = targetOverlayWidth.toFloat() / overlay.width.toFloat()
-        val targetOverlayHeight = (overlay.height * scale).toInt()
-
-        val scaledOverlay = Bitmap.createScaledBitmap(overlay, targetOverlayWidth, targetOverlayHeight, true)
-
-        val left = (background.width - targetOverlayWidth) / 2f
-        // Shift it down by 15% of the screen height to avoid the system clock
-        val top = ((background.height - targetOverlayHeight) / 2f) + (background.height * 0.15f)
-
-        // Provide a subtle drop shadow
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         paint.setShadowLayer(30f, 0f, 15f, 0x80000000.toInt())
-        
-        canvas.drawBitmap(scaledOverlay, left, top, paint)
+        Canvas(result).drawBitmap(Bitmap.createScaledBitmap(art, artWidth, artHeight, true), left, top, paint)
         return result
     }
 
-    fun cropToMatchAspectRatio(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
-        val sourceRatio = source.width.toFloat() / source.height.toFloat()
-        val targetRatio = targetWidth.toFloat() / targetHeight.toFloat()
+    /** Slightly blurred so icons stay readable. */
+    fun homeScreen(lockScreen: Bitmap): Bitmap = blur(lockScreen, HOME_BLUR)
 
+    /**
+     * Blurs a shrunken copy and scales it back up: looks the same, but a full-size stack blur
+     * needs ~40 MB of int arrays, which is what used to crash the app with OutOfMemoryError.
+     * Always returns a new, mutable bitmap.
+     */
+    private fun blur(source: Bitmap, radius: Int): Bitmap {
+        val factor = (radius / 4).coerceIn(1, 4)
+        if (factor == 1) return fastBlur(source, radius)
+        val small = Bitmap.createScaledBitmap(source, source.width / factor, source.height / factor, true)
+        val blurred = Bitmap.createScaledBitmap(
+            fastBlur(small, (radius / factor.toFloat()).roundToInt()), source.width, source.height, true
+        )
+        return if (blurred.isMutable) blurred else blurred.copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    fun cropAndScale(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
+        val targetRatio = targetWidth.toFloat() / targetHeight
         var cropWidth = source.width
         var cropHeight = source.height
-
-        if (sourceRatio > targetRatio) {
-            cropWidth = (source.height * targetRatio).toInt()
+        if (source.width.toFloat() / source.height > targetRatio) {
+            cropWidth = (source.height * targetRatio).toInt().coerceAtLeast(1)
         } else {
-            cropHeight = (source.width / targetRatio).toInt()
+            cropHeight = (source.width / targetRatio).toInt().coerceIn(1, source.height)
         }
-
-        val x = (source.width - cropWidth) / 2
-        val y = (source.height - cropHeight) / 2
-
-        return Bitmap.createBitmap(source, x, y, cropWidth, cropHeight)
+        val cropped = Bitmap.createBitmap(
+            source, (source.width - cropWidth) / 2, (source.height - cropHeight) / 2, cropWidth, cropHeight
+        )
+        return Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true)
     }
 
     /**
      * Stack Blur Algorithm by Mario Klingemann <mario@quasimondo.com>
      */
-    fun fastBlur(sentBitmap: Bitmap, radius: Int, canReuseInBitmap: Boolean = false): Bitmap {
-        val bitmap: Bitmap = if (canReuseInBitmap) {
-            sentBitmap
-        } else {
-            sentBitmap.copy(sentBitmap.config, true)
-        }
+    private fun fastBlur(sentBitmap: Bitmap, radius: Int): Bitmap {
+        val bitmap = sentBitmap.copy(Bitmap.Config.ARGB_8888, true)
 
         if (radius < 1) return bitmap
 

@@ -23,14 +23,20 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.util.Log
+import android.widget.Toast
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.antigravity.musicwallpaper.util.IdleBackground
+import java.io.IOException
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
-import java.io.File
-import java.io.FileOutputStream
 import android.app.WallpaperManager
 import android.content.ComponentName
 import com.antigravity.musicwallpaper.service.MusicWallpaperService
@@ -46,6 +52,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Color(0xFF1DB954), // Spotify-ish green accent
+                    onPrimary = Color(0xFF0B181E),
+                    onPrimaryContainer = Color.White,
                     background = Color.Transparent,
                     surface = Color.White.copy(alpha = 0.05f),
                     onSurface = Color.White
@@ -60,7 +68,10 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                 ) {
-                    AppScreen(settingsRepository)
+                    // Without this, text defaults to black on the dark gradient
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        AppScreen(settingsRepository)
+                    }
                 }
             }
         }
@@ -72,56 +83,33 @@ fun AppScreen(settingsRepository: SettingsRepository) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     
-    val isHomeEnabled by settingsRepository.enabledOnHomeFlow.collectAsState(initial = true)
-    val isLockEnabled by settingsRepository.enabledOnLockFlow.collectAsState(initial = true)
-    val blurRadius by settingsRepository.blurRadiusFlow.collectAsState(initial = 25f)
-    val restoreOnStop by settingsRepository.restoreOnStopFlow.collectAsState(initial = true)
+    val settings by settingsRepository.settings.collectAsState(initial = AppSettings())
+    // Follows the finger while dragging; saved only on release
+    var blurRadius by remember(settings.blur) { mutableFloatStateOf(settings.blur) }
 
-    // A fast refresh state to force permission check when returning to app
+    // Re-checked every time the app comes back to the foreground
     var permissionGranted by remember { mutableStateOf(isNotificationAccessGranted(context)) }
-
-    var isIdleBackgroundSelected by remember { 
-        mutableStateOf(File(context.filesDir, "cached_wallpaper.png").exists()) 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            permissionGranted = isNotificationAccessGranted(context)
+        }
     }
 
-    var thumbnailBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    LaunchedEffect(isIdleBackgroundSelected) {
-        if (isIdleBackgroundSelected) {
-            kotlinx.coroutines.withContext(Dispatchers.IO) {
-                try {
-                    val file = File(context.filesDir, "cached_wallpaper.png")
-                    if (file.exists()) {
-                        val options = BitmapFactory.Options().apply { inSampleSize = 4 }
-                        val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
-                        thumbnailBitmap = bitmap?.asImageBitmap()
-                    }
-                } catch (e: Exception) {}
-            }
-        } else {
-            thumbnailBitmap = null
-        }
+    val idleVersion by WallpaperState.idleVersion.collectAsState()
+    val thumbnail by produceState<ImageBitmap?>(null, idleVersion) {
+        value = withContext(Dispatchers.IO) { IdleBackground.thumbnail(context)?.asImageBitmap() }
     }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        uri?.let {
-            scope.launch(Dispatchers.IO) {
-                try {
-                    val inputStream = context.contentResolver.openInputStream(it)
-                    val bitmap = BitmapFactory.decodeStream(inputStream)
-                    val cachedFile = File(context.filesDir, "cached_wallpaper.png")
-                    FileOutputStream(cachedFile).use { out ->
-                        bitmap?.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-                        isIdleBackgroundSelected = true
-                    }
-                } catch (e: Exception) { }
+        if (uri != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) { IdleBackground.save(context.applicationContext, uri) }
+            } catch (e: IOException) {
+                Log.e("MusicWallpaper", "Could not load picture", e)
+                Toast.makeText(context, "Couldn't open that picture", Toast.LENGTH_LONG).show()
             }
         }
-    }
-
-    LaunchedEffect(Unit) {
-        // Will re-check permission if the screen recomposes or comes back to foreground.
-        // For a more robust solution, you'd use a LifecycleEventObserver.
-        permissionGranted = isNotificationAccessGranted(context)
     }
 
     Column(
@@ -140,7 +128,6 @@ fun AppScreen(settingsRepository: SettingsRepository) {
 
         // Permission Card
         if (!permissionGranted) {
-            androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
@@ -193,22 +180,22 @@ fun AppScreen(settingsRepository: SettingsRepository) {
         SettingsToggle(
             title = "Home Screen",
             description = "Apply album art to home screen",
-            checked = isHomeEnabled,
-            onCheckedChange = { scope.launch { settingsRepository.updateEnabledOnHome(it) } }
+            checked = settings.home,
+            onCheckedChange = { scope.launch { settingsRepository.set(SettingsRepository.ENABLED_ON_HOME, it) } }
         )
 
         SettingsToggle(
             title = "Lock Screen",
             description = "Apply album art to lock screen",
-            checked = isLockEnabled,
-            onCheckedChange = { scope.launch { settingsRepository.updateEnabledOnLock(it) } }
+            checked = settings.lock,
+            onCheckedChange = { scope.launch { settingsRepository.set(SettingsRepository.ENABLED_ON_LOCK, it) } }
         )
 
         SettingsToggle(
-            title = "Restore Original",
-            description = "Revert to your previous wallpaper 10s after music stops",
-            checked = restoreOnStop,
-            onCheckedChange = { scope.launch { settingsRepository.updateRestoreOnStop(it) } }
+            title = "Return to Idle Background",
+            description = "Switch back 10 seconds after the music stops",
+            checked = settings.restoreOnStop,
+            onCheckedChange = { scope.launch { settingsRepository.set(SettingsRepository.RESTORE_ON_STOP, it) } }
         )
 
         Column {
@@ -217,14 +204,15 @@ fun AppScreen(settingsRepository: SettingsRepository) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Slider(
                     value = blurRadius,
-                    onValueChange = { scope.launch { settingsRepository.updateBlurRadius(it) } },
+                    onValueChange = { blurRadius = it },
+                    onValueChangeFinished = { scope.launch { settingsRepository.set(SettingsRepository.BLUR_RADIUS, blurRadius) } },
                     valueRange = 1f..25f,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(16.dp))
                 Text(text = "${blurRadius.toInt()}")
             }
-            Text("A higher blur creates a cleaner background for app icons.", fontSize = 12.sp, color = Color.Gray)
+            Text("A higher blur creates a cleaner background for app icons.", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
         }
         
         Spacer(modifier = Modifier.height(16.dp))
@@ -232,14 +220,14 @@ fun AppScreen(settingsRepository: SettingsRepository) {
             onClick = { launcher.launch("image/*") },
             modifier = Modifier.fillMaxWidth()
         ) {
-            val label = if (isIdleBackgroundSelected) "Change Idle Background (Selected ✔)" else "Select Idle Background Image"
+            val label = if (thumbnail != null) "Change Idle Background" else "Choose Idle Background"
             Text(label, fontWeight = FontWeight.Bold)
         }
 
-        if (thumbnailBitmap != null) {
+        thumbnail?.let {
             Spacer(modifier = Modifier.height(16.dp))
             androidx.compose.foundation.Image(
-                bitmap = thumbnailBitmap!!,
+                bitmap = it,
                 contentDescription = "Selected Background Preview",
                 modifier = Modifier
                     .height(200.dp)
@@ -259,7 +247,7 @@ fun AppScreen(settingsRepository: SettingsRepository) {
             },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Set Animated Live Wallpaper", fontWeight = FontWeight.Bold)
+            Text("Set as Live Wallpaper", fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -278,7 +266,7 @@ fun SettingsToggle(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, fontWeight = FontWeight.Medium)
-            Text(text = description, fontSize = 12.sp, color = Color.Gray)
+            Text(text = description, fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
