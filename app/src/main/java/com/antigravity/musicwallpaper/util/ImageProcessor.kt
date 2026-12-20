@@ -19,7 +19,7 @@ import android.view.WindowManager
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** As fractions of the screen width: how far the cover's edge fades inwards, and its colours spill outwards. */
+/** As fractions of the screen width: how far the cover's top and bottom fade inwards, and its colours spill outwards. */
 private const val FEATHER = 0.11f
 private const val HALO = 0.3f
 
@@ -33,15 +33,14 @@ fun screenSize(context: Context): Pair<Int, Int> {
 object ImageProcessor {
 
     /**
-     * Artwork that melts into a glow of its own colours. Three layers: the far glow, a halo that
-     * carries the cover's edge colours outwards, and the sharp cover with its edges faded out.
+     * Full-width artwork that melts into a glow of its own colours above and below. Three layers:
+     * the far glow, a halo that carries the cover's top and bottom colours outwards, and the sharp
+     * cover with those two edges faded out.
      */
     fun albumArt(art: Bitmap, width: Int, height: Int, strength: Float): Bitmap {
-        val coverWidth = width * 0.8f
-        val coverHeight = coverWidth * art.height / art.width
-        val cover = RectF(0f, 0f, coverWidth, coverHeight).apply {
-            offset((width - coverWidth) / 2, (height - coverHeight) / 2)
-        }
+        val coverHeight = width.toFloat() * art.height / art.width
+        val top = (height - coverHeight) / 2
+        val cover = RectF(0f, top, width.toFloat(), top + coverHeight)
 
         // The soft layers are made tiny and scaled up: a full-size blur needs tens of MB.
         val glowRadius = strength * 12 // strength is the 1..25 setting; lower keeps more detail
@@ -58,7 +57,7 @@ object ImageProcessor {
 
         canvas.saveLayer(cover, null)
         canvas.drawBitmap(art, null, cover, Paint(Paint.FILTER_BITMAP_FLAG))
-        canvas.fadeEdges(cover, width * FEATHER)
+        canvas.fadeTopAndBottom(cover, width * FEATHER)
         canvas.restore()
         return result
     }
@@ -89,25 +88,22 @@ object ImageProcessor {
         Canvas(extended).drawPaint(Paint(Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader })
         val blurred = fastBlur(extended, (reach * 0.4f * scale).roundToInt().coerceAtLeast(1))
         extended.recycle()
-        val area = RectF(cover).apply { inset(-reach, -reach) }
+        val area = RectF(cover).apply { inset(0f, -reach) }
         area.set(area.left * scale, area.top * scale, area.right * scale, area.bottom * scale)
-        Canvas(blurred).fadeEdges(area, reach * scale)
+        Canvas(blurred).fadeTopAndBottom(area, reach * scale)
         return blurred
     }
 
-    /** Fades what is already drawn to transparent over the outer [feather] pixels of [area]. */
-    private fun Canvas.fadeEdges(area: RectF, feather: Float) {
+    /** Fades what is already drawn to transparent over the top and bottom [feather] pixels of [area]. */
+    private fun Canvas.fadeTopAndBottom(area: RectF, feather: Float) {
         val steps = 8
         val ramp = FloatArray(steps + 1) { it / steps.toFloat() }
         val alphas = ramp.map { t -> (255 * t * t * (3 - 2 * t)).roundToInt() shl 24 } // smoothstep
         val colors = (alphas + alphas.reversed()).toIntArray()
-        fun stops(length: Float) = (feather / length).coerceAtMost(0.5f).let { f ->
-            (ramp.map { it * f } + ramp.reversed().map { 1 - it * f }).toFloatArray()
-        }
+        val f = (feather / area.height()).coerceAtMost(0.5f)
+        val stops = (ramp.map { it * f } + ramp.reversed().map { 1 - it * f }).toFloatArray()
         val paint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
-        paint.shader = LinearGradient(area.left, 0f, area.right, 0f, colors, stops(area.width()), Shader.TileMode.CLAMP)
-        drawPaint(paint)
-        paint.shader = LinearGradient(0f, area.top, 0f, area.bottom, colors, stops(area.height()), Shader.TileMode.CLAMP)
+        paint.shader = LinearGradient(0f, area.top, 0f, area.bottom, colors, stops, Shader.TileMode.CLAMP)
         drawPaint(paint)
     }
 
