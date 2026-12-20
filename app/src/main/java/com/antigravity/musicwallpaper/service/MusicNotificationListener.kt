@@ -160,10 +160,10 @@ class MusicNotificationListener : NotificationListenerService() {
         val (width, height) = screenSize(this@MusicNotificationListener)
         val s = request.settings
         val start = System.nanoTime()
-        val lock = if (s.home || s.lock) ImageProcessor.lockScreen(request.art, width, height, s.blur) else null
+        val picture = if (s.home || s.lock) ImageProcessor.albumArt(request.art, width, height, s.blur) else null
         MusicArt(
-            home = if (s.home) lock?.let(ImageProcessor::homeScreen) else null,
-            lock = lock.takeIf { s.lock },
+            home = picture.takeIf { s.home },
+            lock = picture.takeIf { s.lock },
             title = request.title,
             artist = request.artist,
         ).also { Log.i(TAG, "Rendered album art in ${(System.nanoTime() - start) / 1_000_000} ms") }

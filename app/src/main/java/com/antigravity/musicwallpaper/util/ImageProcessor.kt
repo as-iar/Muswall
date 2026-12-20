@@ -10,8 +10,6 @@ import android.view.WindowManager
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private const val HOME_BLUR = 8
-
 @Suppress("DEPRECATION") // the replacement needs a visual context, which services do not have
 fun screenSize(context: Context): Pair<Int, Int> {
     val metrics = DisplayMetrics()
@@ -22,7 +20,7 @@ fun screenSize(context: Context): Pair<Int, Int> {
 object ImageProcessor {
 
     /** Sharp artwork over a blurred, screen-filling copy of itself. */
-    fun lockScreen(art: Bitmap, width: Int, height: Int, blurRadius: Float): Bitmap {
+    fun albumArt(art: Bitmap, width: Int, height: Int, blurRadius: Float): Bitmap {
         val filled = cropAndScale(art, width, height)
         val result = blur(filled, max(1, blurRadius.roundToInt()))
         if (filled !== art) filled.recycle()
@@ -39,9 +37,6 @@ object ImageProcessor {
         if (cover !== art) cover.recycle()
         return result
     }
-
-    /** Slightly blurred so icons stay readable. */
-    fun homeScreen(lockScreen: Bitmap): Bitmap = blur(lockScreen, HOME_BLUR)
 
     /**
      * Blurs a shrunken copy and scales it back up: looks the same, but a full-size stack blur

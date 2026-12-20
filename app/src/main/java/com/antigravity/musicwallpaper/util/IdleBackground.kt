@@ -21,8 +21,8 @@ object IdleBackground {
 
     fun render(context: Context): MusicArt {
         val (width, height) = screenSize(context)
-        val lock = load(context, width, height)
-        return MusicArt(home = ImageProcessor.homeScreen(lock), lock = lock)
+        val picture = load(context, width, height)
+        return MusicArt(home = picture, lock = picture)
     }
 
     /** The chosen picture cropped to the screen, or a plain gradient if none was chosen. */

@@ -35,6 +35,7 @@ class MusicWallpaperService : WallpaperService() {
         private var animator: ValueAnimator? = null
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 
+        private var receiverRegistered = false
         private val screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) = refresh()
         }
@@ -46,6 +47,7 @@ class MusicWallpaperService : WallpaperService() {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             })
+            receiverRegistered = true
             scope.launch {
                 WallpaperState.idleVersion.collectLatest {
                     idle = withContext(Dispatchers.Default) { IdleBackground.render(this@MusicWallpaperService) }
@@ -130,7 +132,8 @@ class MusicWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             super.onDestroy()
-            unregisterReceiver(screenReceiver)
+            // The system can tear an engine down before onCreate ever ran
+            if (receiverRegistered) unregisterReceiver(screenReceiver)
             animator?.cancel()
             scope.cancel()
             // The system can hold on to a closed engine for a while; don't let it keep the pictures

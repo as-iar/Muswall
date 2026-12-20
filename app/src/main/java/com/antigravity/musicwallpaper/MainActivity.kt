@@ -133,11 +133,11 @@ private fun AppScreen(repository: SettingsRepository) {
             }
 
             Section("Album art") {
-                ToggleRow(Icons.Default.Home, "Home screen", "Softened so icons stay readable", settings.home) {
+                ToggleRow(Icons.Default.Home, "Home screen", "Show the cover behind your icons", settings.home) {
                     scope.launch { repository.set(SettingsRepository.ENABLED_ON_HOME, it) }
                 }
                 Divider()
-                ToggleRow(Icons.Default.Lock, "Lock screen", "Sharp cover, blurred surroundings", settings.lock) {
+                ToggleRow(Icons.Default.Lock, "Lock screen", "Show the cover behind the clock", settings.lock) {
                     scope.launch { repository.set(SettingsRepository.ENABLED_ON_LOCK, it) }
                 }
                 Divider()
