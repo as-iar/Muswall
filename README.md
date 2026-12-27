@@ -2,6 +2,10 @@
 
 An Android live wallpaper that shows the album art of whatever you're listening to. It installs as "Music Wallpaper".
 
+<img src="screenshots/lock-screen.png" alt="Lock screen showing the cover of the song that is playing" height="480">
+
+The lock screen while a song plays.
+
 When a song plays, the cover appears on your home screen, lock screen or both, with its colours glowing above and below. When the music stops, it can go back to a picture you choose.
 
 You can set how soft the glow is, pick which screens it runs on, and choose the picture for when nothing is playing.
